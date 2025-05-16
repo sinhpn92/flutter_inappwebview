@@ -1265,6 +1265,18 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
                 }
             }
         }
+        else if #available(iOS 11.0, *) {
+            configuration.userContentController.removeAllContentRuleLists()
+            WKContentRuleListStore.default().lookUpContentRuleList(
+                forIdentifier: "ContentBlockingRules"
+            ) { (contentRuleList, error) in
+                if let error = error {
+                    print(error.localizedDescription)
+                    return
+                }
+                self.configuration.userContentController.add(contentRuleList!)
+            }
+        }
         
         if #available(iOS 15.0, *) {
             if newSettingsMap["upgradeKnownHostsToHTTPS"] != nil && settings?.upgradeKnownHostsToHTTPS != newSettings.upgradeKnownHostsToHTTPS {

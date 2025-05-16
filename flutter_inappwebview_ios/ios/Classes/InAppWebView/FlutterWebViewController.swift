@@ -134,6 +134,20 @@ public class FlutterWebViewController: NSObject, FlutterPlatformView, Disposable
                     } catch {
                         print(error.localizedDescription)
                     }
+                } else {
+                    WKContentRuleListStore.default().lookUpContentRuleList(
+                        forIdentifier: "ContentBlockingRules"
+                    ) { (contentRuleList, error) in
+                        if let error = error {
+                            print(error.localizedDescription)
+                            return
+                        }
+                        let configuration = webView.configuration
+                        configuration.userContentController.add(contentRuleList!)
+
+                        self.load(initialUrlRequest: initialUrlRequest, initialFile: initialFile, initialData: initialData)
+                    }
+                    return
                 }
             }
             load(initialUrlRequest: initialUrlRequest, initialFile: initialFile, initialData: initialData)
