@@ -126,8 +126,9 @@ public class FlutterWebViewController: NSObject, FlutterPlatformView, Disposable
                                     return
                                 }
 
-                                let configuration = webView.configuration
-                                configuration.userContentController.add(contentRuleList!)
+                                if let contentRuleList = contentRuleList {
+                                    webView.configuration.userContentController.add(contentRuleList)
+                                }
 
                                 self.load(initialUrlRequest: initialUrlRequest, initialFile: initialFile, initialData: initialData)
                         }
@@ -144,8 +145,9 @@ public class FlutterWebViewController: NSObject, FlutterPlatformView, Disposable
                             self.load(initialUrlRequest: initialUrlRequest, initialFile: initialFile, initialData: initialData)
                             return
                         }
-                        let configuration = webView.configuration
-                        configuration.userContentController.add(contentRuleList!)
+                        if let contentRuleList = contentRuleList {
+                            webView.configuration.userContentController.add(contentRuleList)
+                        }
 
                         self.load(initialUrlRequest: initialUrlRequest, initialFile: initialFile, initialData: initialData)
                     }
