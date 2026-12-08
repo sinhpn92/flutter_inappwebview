@@ -1258,7 +1258,7 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
                                 print(error.localizedDescription)
                                 return
                             }
-                            self.configuration.userContentController.add(contentRuleList!)
+                            if let contentRuleList = contentRuleList { self.configuration.userContentController.add(contentRuleList) }
                     }
                 } catch {
                     print(error.localizedDescription)
@@ -1274,7 +1274,7 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
                     print(error.localizedDescription)
                     return
                 }
-                self.configuration.userContentController.add(contentRuleList!)
+                if let contentRuleList = contentRuleList { self.configuration.userContentController.add(contentRuleList) }
             }
         }
         

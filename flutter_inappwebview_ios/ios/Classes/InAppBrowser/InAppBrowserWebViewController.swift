@@ -164,7 +164,7 @@ public class InAppBrowserWebViewController: UIViewController, InAppBrowserDelega
                                 }
 
                                 let configuration = self.webView!.configuration
-                                configuration.userContentController.add(contentRuleList!)
+                                if let contentRuleList = contentRuleList { configuration.userContentController.add(contentRuleList) }
 
                                 self.initLoad()
                         }

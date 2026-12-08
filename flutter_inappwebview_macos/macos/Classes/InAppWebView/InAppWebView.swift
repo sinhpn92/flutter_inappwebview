@@ -719,7 +719,7 @@ public class InAppWebView: WKWebView, WKUIDelegate,
                                 print(error.localizedDescription)
                                 return
                             }
-                            self.configuration.userContentController.add(contentRuleList!)
+                            if let contentRuleList = contentRuleList { self.configuration.userContentController.add(contentRuleList) }
                     }
                 } catch {
                     print(error.localizedDescription)

@@ -116,7 +116,7 @@ public class FlutterWebViewController: NSView, Disposable {
                                 }
 
                                 let configuration = webView.configuration
-                                configuration.userContentController.add(contentRuleList!)
+                                if let contentRuleList = contentRuleList { configuration.userContentController.add(contentRuleList) }
 
                                 self.load(initialUrlRequest: initialUrlRequest, initialFile: initialFile, initialData: initialData)
                         }
