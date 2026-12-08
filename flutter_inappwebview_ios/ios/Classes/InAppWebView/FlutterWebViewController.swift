@@ -122,6 +122,7 @@ public class FlutterWebViewController: NSObject, FlutterPlatformView, Disposable
 
                                 if let error = error {
                                     print(error.localizedDescription)
+                                    self.load(initialUrlRequest: initialUrlRequest, initialFile: initialFile, initialData: initialData)
                                     return
                                 }
 
@@ -140,6 +141,7 @@ public class FlutterWebViewController: NSObject, FlutterPlatformView, Disposable
                     ) { (contentRuleList, error) in
                         if let error = error {
                             print(error.localizedDescription)
+                            self.load(initialUrlRequest: initialUrlRequest, initialFile: initialFile, initialData: initialData)
                             return
                         }
                         let configuration = webView.configuration
