@@ -2320,8 +2320,12 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
         dialogsShown += 1
         if dialogsShown > 2 {
             // A page asking over and over would keep every other control out of reach.
+            // Another site may be on screen by the time it is tapped.
+            let host = dialogsHost
             dialog.addAction(dialogAction(NSLocalizedString("Stop this page’s messages", comment: ""), .destructive) { [weak self] in
-                self?.dialogsStopped = true
+                if self?.dialogsHost == host {
+                    self?.dialogsStopped = true
+                }
             })
         }
         var presenter = inAppBrowserDelegate != nil ? inAppBrowserDelegate as? InAppBrowserWebViewController : window?.rootViewController
