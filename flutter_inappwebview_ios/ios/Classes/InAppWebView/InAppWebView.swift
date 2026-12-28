@@ -21,6 +21,8 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
     var windowId: Int64?
     var windowCreated = false
     var windowBeforeCreatedCallbacks: [() -> ()] = []
+    private var dialogsShown = 0
+    private var dialogsStopped = false
     var inAppBrowserDelegate: InAppBrowserDelegate?
     var channelDelegate: WebViewChannelDelegate?
     var settings: InAppWebViewSettings?
@@ -2257,21 +2259,60 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
         return identityAndTrust
     }
     
-    func createAlertDialog(message: String?, responseMessage: String?, confirmButtonTitle: String?, completionHandler: @escaping () -> Void) {
-        let title = responseMessage != nil && !responseMessage!.isEmpty ? responseMessage : message
-        let okButton = confirmButtonTitle != nil && !confirmButtonTitle!.isEmpty ? confirmButtonTitle : NSLocalizedString("Ok", comment: "")
-        let alertController = UIAlertController(title: title, message: nil,
-                                                preferredStyle: UIAlertController.Style.alert);
+    /// WebKit ends the app when a dialog's completion handler is dropped, and UIKit drops the
+    /// alert without a word when it cannot be shown: the default answer then goes out from here.
+    final class DialogReply<Answer> {
+        private var send: ((Answer) -> Void)?
+        private let fallback: Answer
         
-        alertController.addAction(UIAlertAction(title: okButton, style: UIAlertAction.Style.default) {
-            _ in completionHandler()}
-        )
+        init(_ fallback: Answer, _ send: @escaping (Answer) -> Void) {
+            self.fallback = fallback
+            self.send = send
+        }
         
-        guard let presentingViewController = inAppBrowserDelegate != nil ? inAppBrowserDelegate as? InAppBrowserWebViewController : window?.rootViewController else {
-            completionHandler()
+        func callAsFunction(_ answer: Answer) {
+            let send = self.send
+            self.send = nil
+            send?(answer)
+        }
+        
+        deinit {
+            send?(fallback)
+        }
+    }
+    
+    private func presentDialog(_ dialog: UIAlertController) {
+        if dialogsStopped {
             return
         }
-        presentingViewController.present(alertController, animated: true, completion: {})
+        dialogsShown += 1
+        if dialogsShown > 2 {
+            // A page asking over and over would keep every other control out of reach.
+            dialog.addAction(UIAlertAction(title: NSLocalizedString("Stop this page’s messages", comment: ""), style: .destructive) { [weak self] _ in
+                self?.dialogsStopped = true
+            })
+        }
+        var presenter = inAppBrowserDelegate != nil ? inAppBrowserDelegate as? InAppBrowserWebViewController : window?.rootViewController
+        while let shown = presenter?.presentedViewController, !shown.isBeingDismissed {
+            presenter = shown
+        }
+        presenter?.present(dialog, animated: true)
+    }
+    
+    /// The site leads, so its words cannot pass for the app's own.
+    private func makeDialog(host: String, message: String?) -> UIAlertController {
+        return UIAlertController(title: host.isEmpty ? nil : host, message: message, preferredStyle: .alert)
+    }
+    
+    func createAlertDialog(host: String, message: String?, responseMessage: String?, confirmButtonTitle: String?, completionHandler: @escaping () -> Void) {
+        let dialogMessage = responseMessage != nil && !responseMessage!.isEmpty ? responseMessage : message
+        let okButton = confirmButtonTitle != nil && !confirmButtonTitle!.isEmpty ? confirmButtonTitle : NSLocalizedString("Ok", comment: "")
+        let reply = DialogReply<Void>(()) { completionHandler() }
+        let alertController = makeDialog(host: host, message: dialogMessage)
+        
+        alertController.addAction(UIAlertAction(title: okButton, style: .default) { _ in reply(()) })
+        
+        presentDialog(alertController)
     }
     
     public func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
@@ -2305,7 +2346,7 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
                 completionHandlerCalled = true
                 let responseMessage = response?.message
                 let confirmButtonTitle = response?.confirmButtonTitle
-                self?.createAlertDialog(message: message, responseMessage: responseMessage,
+                self?.createAlertDialog(host: frame.securityOrigin.host, message: message, responseMessage: responseMessage,
                                        confirmButtonTitle: confirmButtonTitle, completionHandler: completionHandler)
             }
         }
@@ -2324,26 +2365,18 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
         }
     }
     
-    func createConfirmDialog(message: String?, responseMessage: String?, confirmButtonTitle: String?, cancelButtonTitle: String?, completionHandler: @escaping (Bool) -> Void) {
+    func createConfirmDialog(host: String, message: String?, responseMessage: String?, confirmButtonTitle: String?, cancelButtonTitle: String?, completionHandler: @escaping (Bool) -> Void) {
         let dialogMessage = responseMessage != nil && !responseMessage!.isEmpty ? responseMessage : message
         let okButton = confirmButtonTitle != nil && !confirmButtonTitle!.isEmpty ? confirmButtonTitle : NSLocalizedString("Ok", comment: "")
         let cancelButton = cancelButtonTitle != nil && !cancelButtonTitle!.isEmpty ? cancelButtonTitle : NSLocalizedString("Cancel", comment: "")
         
-        let confirmController = UIAlertController(title: nil, message: dialogMessage, preferredStyle: .alert)
+        let reply = DialogReply(false, completionHandler)
+        let confirmController = makeDialog(host: host, message: dialogMessage)
         
-        confirmController.addAction(UIAlertAction(title: okButton, style: .default, handler: { (action) in
-            completionHandler(true)
-        }))
+        confirmController.addAction(UIAlertAction(title: okButton, style: .default) { _ in reply(true) })
+        confirmController.addAction(UIAlertAction(title: cancelButton, style: .cancel) { _ in reply(false) })
         
-        confirmController.addAction(UIAlertAction(title: cancelButton, style: .cancel, handler: { (action) in
-            completionHandler(false)
-        }))
-        
-        guard let presentingViewController = inAppBrowserDelegate != nil ? inAppBrowserDelegate as? InAppBrowserWebViewController : window?.rootViewController else {
-            completionHandler(false)
-            return
-        }
-        presentingViewController.present(confirmController, animated: true, completion: nil)
+        presentDialog(confirmController)
     }
     
     public func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
@@ -2375,7 +2408,7 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
                 let responseMessage = response?.message
                 let confirmButtonTitle = response?.confirmButtonTitle
                 let cancelButtonTitle = response?.cancelButtonTitle
-                self?.createConfirmDialog(message: message, responseMessage: responseMessage, confirmButtonTitle: confirmButtonTitle, cancelButtonTitle: cancelButtonTitle, completionHandler: completionHandler)
+                self?.createConfirmDialog(host: frame.securityOrigin.host, message: message, responseMessage: responseMessage, confirmButtonTitle: confirmButtonTitle, cancelButtonTitle: cancelButtonTitle, completionHandler: completionHandler)
             }
         }
         callback.error = { (code: String, message: String?, details: Any?) in
@@ -2393,37 +2426,25 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
         }
     }
 
-    func createPromptDialog(message: String, defaultValue: String?, responseMessage: String?, confirmButtonTitle: String?, cancelButtonTitle: String?, value: String?, completionHandler: @escaping (String?) -> Void) {
+    func createPromptDialog(host: String, message: String, defaultValue: String?, responseMessage: String?, confirmButtonTitle: String?, cancelButtonTitle: String?, value: String?, completionHandler: @escaping (String?) -> Void) {
         let dialogMessage = responseMessage != nil && !responseMessage!.isEmpty ? responseMessage : message
         let okButton = confirmButtonTitle != nil && !confirmButtonTitle!.isEmpty ? confirmButtonTitle : NSLocalizedString("Ok", comment: "")
         let cancelButton = cancelButtonTitle != nil && !cancelButtonTitle!.isEmpty ? cancelButtonTitle : NSLocalizedString("Cancel", comment: "")
         
-        let promptController = UIAlertController(title: nil, message: dialogMessage, preferredStyle: .alert)
+        let reply = DialogReply<String?>(nil, completionHandler)
+        let promptController = makeDialog(host: host, message: dialogMessage)
         
         promptController.addTextField { (textField) in
             textField.text = defaultValue
         }
         
-        promptController.addAction(UIAlertAction(title: okButton, style: .default, handler: { (action) in
-            if let v = value {
-                completionHandler(v)
-            }
-            else if let text = promptController.textFields?.first?.text {
-                completionHandler(text)
-            } else {
-                completionHandler("")
-            }
-        }))
+        // Weak: the action would keep its own alert, and the reply with it, alive for good.
+        promptController.addAction(UIAlertAction(title: okButton, style: .default) { [weak promptController] _ in
+            reply(value ?? promptController?.textFields?.first?.text ?? "")
+        })
+        promptController.addAction(UIAlertAction(title: cancelButton, style: .cancel) { _ in reply(nil) })
         
-        promptController.addAction(UIAlertAction(title: cancelButton, style: .cancel, handler: { (action) in
-            completionHandler(nil)
-        }))
-        
-        guard let presentingViewController = inAppBrowserDelegate != nil ? inAppBrowserDelegate as? InAppBrowserWebViewController : window?.rootViewController else {
-            completionHandler(nil)
-            return
-        }
-        presentingViewController.present(promptController, animated: true, completion: nil)
+        presentDialog(promptController)
     }
     
     public func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt message: String, defaultText defaultValue: String?, initiatedByFrame frame: WKFrameInfo,
@@ -2457,7 +2478,7 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
                 let confirmButtonTitle = response?.confirmButtonTitle
                 let cancelButtonTitle = response?.cancelButtonTitle
                 let value = response?.value
-                self?.createPromptDialog(message: message, defaultValue: defaultValue, responseMessage: responseMessage, confirmButtonTitle: confirmButtonTitle,
+                self?.createPromptDialog(host: frame.securityOrigin.host, message: message, defaultValue: defaultValue, responseMessage: responseMessage, confirmButtonTitle: confirmButtonTitle,
                                         cancelButtonTitle: cancelButtonTitle, value: value, completionHandler: completionHandler)
             }
         }
@@ -2541,47 +2562,12 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
                   for navigationAction: WKNavigationAction,
                   windowFeatures: WKWindowFeatures) -> WKWebView? {
         
-        var windowId: Int64 = 0
-        let inAppWebViewManager = plugin?.inAppWebViewManager
-        if let inAppWebViewManager = inAppWebViewManager {
-            inAppWebViewManager.windowAutoincrementId += 1
-            windowId = inAppWebViewManager.windowAutoincrementId
+        // The app shows one page at a time: a popup's page opens in its place, and a popup with
+        // no page of its own yet leaves the one that asked where it is.
+        if let scheme = navigationAction.request.url?.scheme?.lowercased(), ["http", "https", "blob"].contains(scheme) {
+            loadUrl(urlRequest: navigationAction.request, allowingReadAccessTo: nil)
         }
-        
-        let windowWebView = InAppWebView(id: nil, plugin: nil, frame: self.bounds, configuration: configuration, contextMenu: nil)
-        windowWebView.windowId = windowId
-
-        let webViewTransport = WebViewTransport(
-            webView: windowWebView,
-            request: navigationAction.request
-        )
-
-        inAppWebViewManager?.windowWebViews[windowId] = webViewTransport
-        
-        let createWindowAction = CreateWindowAction(navigationAction: navigationAction, windowId: windowId, windowFeatures: windowFeatures, isDialog: nil)
-        
-        let callback = WebViewChannelDelegate.CreateWindowCallback()
-        callback.nonNullSuccess = { (handledByClient: Bool) in
-            return !handledByClient
-        }
-        callback.defaultBehaviour = { [weak self] (handledByClient: Bool?) in
-            if inAppWebViewManager?.windowWebViews[windowId] != nil {
-                inAppWebViewManager?.windowWebViews.removeValue(forKey: windowId)
-            }
-            self?.loadUrl(urlRequest: navigationAction.request, allowingReadAccessTo: nil)
-        }
-        callback.error = { [weak callback] (code: String, message: String?, details: Any?) in
-            print(code + ", " + (message ?? ""))
-            callback?.defaultBehaviour(nil)
-        }
-        
-        if let channelDelegate = channelDelegate {
-            channelDelegate.onCreateWindow(createWindowAction: createWindowAction, callback: callback)
-        } else {
-            callback.defaultBehaviour(nil)
-        }
-        
-        return windowWebView
+        return nil
     }
     
     public func webView(_ webView: WKWebView,
@@ -2630,6 +2616,8 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
     
     public func webView(_ webView: WKWebView,
                         didCommit navigation: WKNavigation!) {
+        dialogsShown = 0
+        dialogsStopped = false
         channelDelegate?.onPageCommitVisible(url: url?.absoluteString)
     }
     
@@ -2745,8 +2733,7 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
     public func isVideoPlayerWindow(_ notificationObject: AnyObject?) -> Bool {
         let nonVideoClasses = ["_UIAlertControllerShimPresenterWindow",
                                "UITextEffectsWindow",
-                               "UIRemoteKeyboardWindow",
-                               "PGHostedWindow"]
+                               "UIRemoteKeyboardWindow"]
         
         var isVideo = true
         if let obj = notificationObject {
