@@ -24,6 +24,7 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
     private var dialogsShown = 0
     private var dialogsStopped = false
     private var lastDialogAt: TimeInterval = 0
+    private var dialogsHost: String?
     var inAppBrowserDelegate: InAppBrowserDelegate?
     var channelDelegate: WebViewChannelDelegate?
     var settings: InAppWebViewSettings?
@@ -2290,16 +2291,22 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
         }
     }
     
-    /// Whether the page may ask now. Counted by time, not by page: one that loads itself again
-    /// after each message is still the same page asking.
     private func takesDialog() -> Bool {
-        let now = ProcessInfo.processInfo.systemUptime
-        if now - lastDialogAt > 5 {
+        lastDialogAt = ProcessInfo.processInfo.systemUptime
+        return !dialogsStopped
+    }
+    
+    /// A page that loads itself again after each message is still the same page asking.
+    private func dialogsPageChanged() {
+        let quiet = ProcessInfo.processInfo.systemUptime - lastDialogAt > 5
+        if quiet {
             dialogsShown = 0
+        }
+        // Another site was not told to stop, though its first message can be the last.
+        if quiet || url?.host != dialogsHost {
             dialogsStopped = false
         }
-        lastDialogAt = now
-        return !dialogsStopped
+        dialogsHost = url?.host
     }
     
     private func dialogAction(_ title: String?, _ style: UIAlertAction.Style, _ handler: @escaping () -> Void) -> UIAlertAction {
@@ -2324,13 +2331,12 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
         presenter?.present(dialog, animated: true)
     }
     
-    /// The site leads, so its words cannot pass for the app's own. A sandboxed page has no origin.
+    /// The site leads, so its words cannot pass for the app's own. A sandboxed page has no origin,
+    /// and the web view's own address may be the one it is leaving for: never name that instead.
     private func dialogHost(_ frame: WKFrameInfo) -> String {
-        let hosts = [frame.securityOrigin.host, frame.request.url?.host, url?.host]
+        let hosts = [frame.securityOrigin.host, frame.request.url?.host]
         return hosts.compactMap { $0 }.first { !$0.isEmpty } ?? NSLocalizedString("This page", comment: "")
     }
-    
-    private static let longestDialogText = 2000
     
     func createAlertDialog(host: String, message: String?, responseMessage: String?, confirmButtonTitle: String?, reply: DialogReply<Void>) {
         let dialogMessage = responseMessage != nil && !responseMessage!.isEmpty ? responseMessage : message
@@ -2356,7 +2362,6 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
         if !takesDialog() {
             return
         }
-        let message = String(message.prefix(InAppWebView.longestDialogText))
         
         let callback = WebViewChannelDelegate.JsAlertCallback()
         callback.nonNullSuccess = { (response: JsAlertResponse) in
@@ -2404,7 +2409,6 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
         if !takesDialog() {
             return
         }
-        let message = String(message.prefix(InAppWebView.longestDialogText))
         
         let callback = WebViewChannelDelegate.JsConfirmCallback()
         callback.nonNullSuccess = { (response: JsConfirmResponse) in
@@ -2461,8 +2465,6 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
         if !takesDialog() {
             return
         }
-        let message = String(message.prefix(InAppWebView.longestDialogText))
-        let defaultValue = defaultValue.map { String($0.prefix(InAppWebView.longestDialogText)) }
         
         let callback = WebViewChannelDelegate.JsPromptCallback()
         callback.nonNullSuccess = { (response: JsPromptResponse) in
@@ -2611,6 +2613,7 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
     
     public func webView(_ webView: WKWebView,
                         didCommit navigation: WKNavigation!) {
+        dialogsPageChanged()
         channelDelegate?.onPageCommitVisible(url: url?.absoluteString)
     }
     
